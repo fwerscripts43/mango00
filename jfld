@@ -1,26 +1,21 @@
 -- ToolGUI LocalScript
 -- Place inside: StarterPlayerScripts (or StarterGui)
--- Mobile supported via TouchTap & UISizeConstraint
+-- Mobile supported | Draggable panel
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
-local player = Players.LocalPlayer
+local player    = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local character = player.Character or player.CharacterAdded:Wait()
 local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
 
--- Re-grab character on respawn
 player.CharacterAdded:Connect(function(newChar)
-	character = newChar
+	character        = newChar
 	humanoidRootPart = newChar:WaitForChild("HumanoidRootPart")
 end)
-
---[[ ===================== STATE ===================== ]]
-local grabActive = false
-local checkpointPart = nil      -- BasePart that holds the billboard
-local checkpointCFrame = nil    -- saved CFrame for TP
 
 --[[ ===================== UTILITY ===================== ]]
 
@@ -32,102 +27,187 @@ end
 
 local function ripple(button)
 	local circle = Instance.new("Frame")
-	circle.Size = UDim2.new(0, 0, 0, 0)
-	circle.Position = UDim2.new(0.5, 0, 0.5, 0)
-	circle.AnchorPoint = Vector2.new(0.5, 0.5)
-	circle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	circle.Size                   = UDim2.new(0, 0, 0, 0)
+	circle.Position               = UDim2.new(0.5, 0, 0.5, 0)
+	circle.AnchorPoint            = Vector2.new(0.5, 0.5)
+	circle.BackgroundColor3       = Color3.fromRGB(255, 255, 255)
 	circle.BackgroundTransparency = 0.7
-	circle.ZIndex = button.ZIndex + 1
-	circle.Parent = button
-	local corner = Instance.new("UICorner", circle)
-	corner.CornerRadius = UDim.new(1, 0)
-	tween(circle, {Size = UDim2.new(2, 0, 2, 0), BackgroundTransparency = 1}, 0.5)
+	circle.ZIndex                 = button.ZIndex + 1
+	circle.Parent                 = button
+	local c = Instance.new("UICorner", circle)
+	c.CornerRadius = UDim.new(1, 0)
+	tween(circle, {Size = UDim2.new(2,0,2,0), BackgroundTransparency = 1}, 0.5)
 	game:GetService("Debris"):AddItem(circle, 0.55)
 end
 
---[[ ===================== GUI BUILD ===================== ]]
+--[[ ===================== SPAWN HELPER ===================== ]]
+-- Returns the Nth SpawnLocation in workspace (sorted by Name so SpawnLocation < SpawnLocation2).
+-- Falls back to the last one if N exceeds the count.
+local function getNthSpawn(n)
+	local spawns = {}
+	for _, v in ipairs(workspace:GetDescendants()) do
+		if v:IsA("SpawnLocation") then
+			table.insert(spawns, v)
+		end
+	end
+	table.sort(spawns, function(a, b) return a.Name < b.Name end)
+	return spawns[math.min(n, #spawns)]
+end
+
+--[[ ===================== STATE ===================== ]]
+local grabActive = false
+
+local cp = {
+	[1] = { part = nil, cf = nil },
+	[2] = { part = nil, cf = nil },
+}
+
+--[[ ===================== GUI ===================== ]]
 
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "ToolGUI"
-screenGui.ResetOnSpawn = false
+screenGui.Name           = "ToolGUI"
+screenGui.ResetOnSpawn   = false
 screenGui.IgnoreGuiInset = true
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.Parent = playerGui
+screenGui.Parent         = playerGui
 
--- ── Main Panel ──────────────────────────────────────────────
+-- ── Panel ────────────────────────────────────────────────────
 local panel = Instance.new("Frame")
-panel.Name = "Panel"
-panel.Size = UDim2.new(0, 200, 0, 0)   -- height driven by children via AutomaticSize
-panel.AutomaticSize = Enum.AutomaticSize.Y
-panel.Position = UDim2.new(1, -220, 1, -20)
-panel.AnchorPoint = Vector2.new(0, 1)
+panel.Name             = "Panel"
+panel.Size             = UDim2.new(0, 210, 0, 0)
+panel.AutomaticSize    = Enum.AutomaticSize.Y
+panel.Position         = UDim2.new(1, -230, 1, -20)
+panel.AnchorPoint      = Vector2.new(0, 1)
 panel.BackgroundColor3 = Color3.fromRGB(12, 12, 18)
-panel.BorderSizePixel = 0
+panel.BorderSizePixel  = 0
 panel.ClipsDescendants = true
-panel.Parent = screenGui
+panel.Parent           = screenGui
 
--- rounded corners
 local panelCorner = Instance.new("UICorner", panel)
 panelCorner.CornerRadius = UDim.new(0, 16)
 
--- subtle glow border
 local panelStroke = Instance.new("UIStroke", panel)
-panelStroke.Color = Color3.fromRGB(80, 80, 130)
-panelStroke.Thickness = 1.5
+panelStroke.Color        = Color3.fromRGB(80, 80, 130)
+panelStroke.Thickness    = 1.5
 panelStroke.Transparency = 0.4
 
--- padding + layout
 local padding = Instance.new("UIPadding", panel)
-padding.PaddingTop    = UDim.new(0, 12)
+padding.PaddingTop    = UDim.new(0, 8)
 padding.PaddingBottom = UDim.new(0, 12)
 padding.PaddingLeft   = UDim.new(0, 12)
 padding.PaddingRight  = UDim.new(0, 12)
 
 local layout = Instance.new("UIListLayout", panel)
-layout.FillDirection = Enum.FillDirection.Vertical
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Padding = UDim.new(0, 8)
+layout.FillDirection       = Enum.FillDirection.Vertical
+layout.SortOrder           = Enum.SortOrder.LayoutOrder
+layout.Padding             = UDim.new(0, 6)
 layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 
--- mobile size constraint
-local sizeConstraint = Instance.new("UISizeConstraint", panel)
-sizeConstraint.MinSize = Vector2.new(170, 0)
-sizeConstraint.MaxSize = Vector2.new(220, 9999)
+local sc = Instance.new("UISizeConstraint", panel)
+sc.MinSize = Vector2.new(180, 0)
+sc.MaxSize = Vector2.new(240, 9999)
 
--- ── Shared button factory ────────────────────────────────────
-local function makeButton(name, text, order, colorA, colorB)
-	colorA = colorA or Color3.fromRGB(50, 50, 80)
-	colorB = colorB or Color3.fromRGB(70, 70, 110)
+-- ── Drag Handle ───────────────────────────────────────────────
+local handle = Instance.new("Frame")
+handle.Name             = "DragHandle"
+handle.Size             = UDim2.new(1, 0, 0, 28)
+handle.BackgroundColor3 = Color3.fromRGB(22, 22, 35)
+handle.BorderSizePixel  = 0
+handle.LayoutOrder      = 0
+handle.Parent           = panel
+
+local handleCorner = Instance.new("UICorner", handle)
+handleCorner.CornerRadius = UDim.new(0, 10)
+
+local dots = Instance.new("TextLabel", handle)
+dots.Size               = UDim2.new(1, 0, 1, 0)
+dots.BackgroundTransparency = 1
+dots.Text               = "· · ·"
+dots.TextColor3         = Color3.fromRGB(100, 100, 140)
+dots.TextSize           = 14
+dots.Font               = Enum.Font.GothamBold
+dots.TextXAlignment     = Enum.TextXAlignment.Center
+
+-- ── Drag Logic ────────────────────────────────────────────────
+local dragging      = false
+local dragStartPos  = Vector2.new()
+local panelStartPos = UDim2.new()
+
+local function beginDrag(pos)
+	dragging      = true
+	dragStartPos  = pos
+	panelStartPos = panel.Position
+	tween(panelStroke, {Transparency = 0.05}, 0.1)
+end
+
+local function endDrag()
+	dragging = false
+	tween(panelStroke, {Transparency = 0.4}, 0.2)
+end
+
+local function updateDrag(pos)
+	if not dragging then return end
+	local delta = pos - dragStartPos
+	panel.Position = UDim2.new(
+		panelStartPos.X.Scale,
+		panelStartPos.X.Offset + delta.X,
+		panelStartPos.Y.Scale,
+		panelStartPos.Y.Offset + delta.Y
+	)
+end
+
+handle.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+	or input.UserInputType == Enum.UserInputType.Touch then
+		beginDrag(Vector2.new(input.Position.X, input.Position.Y))
+	end
+end)
+
+handle.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+	or input.UserInputType == Enum.UserInputType.Touch then
+		endDrag()
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement
+	or input.UserInputType == Enum.UserInputType.Touch then
+		updateDrag(Vector2.new(input.Position.X, input.Position.Y))
+	end
+end)
+
+-- ── Button Factory ────────────────────────────────────────────
+local function makeButton(name, text, order, colorA, colorB, textSize)
+	colorA   = colorA   or Color3.fromRGB(50, 50, 80)
+	colorB   = colorB   or Color3.fromRGB(70, 70, 110)
+	textSize = textSize or 13
 
 	local btn = Instance.new("TextButton")
-	btn.Name = name
-	btn.Size = UDim2.new(1, 0, 0, 46)
-	btn.AutoButtonColor = false
+	btn.Name             = name
+	btn.Size             = UDim2.new(1, 0, 0, 44)
+	btn.AutoButtonColor  = false
 	btn.BackgroundColor3 = colorA
-	btn.BorderSizePixel = 0
-	btn.Text = text
-	btn.TextColor3 = Color3.fromRGB(210, 210, 235)
-	btn.TextSize = 14
-	btn.Font = Enum.Font.GothamBold
-	btn.LayoutOrder = order
+	btn.BorderSizePixel  = 0
+	btn.Text             = text
+	btn.TextColor3       = Color3.fromRGB(210, 210, 235)
+	btn.TextSize         = textSize
+	btn.Font             = Enum.Font.GothamBold
+	btn.TextWrapped      = true
+	btn.LayoutOrder      = order
 	btn.ClipsDescendants = true
-	btn.Parent = panel
+	btn.Parent           = panel
 
 	local btnCorner = Instance.new("UICorner", btn)
 	btnCorner.CornerRadius = UDim.new(0, 10)
 
 	local btnStroke = Instance.new("UIStroke", btn)
-	btnStroke.Color = colorB
-	btnStroke.Thickness = 1
+	btnStroke.Color        = colorB
+	btnStroke.Thickness    = 1
 	btnStroke.Transparency = 0.5
 
-	-- hover + press micro-interactions (works with mouse AND touch)
-	local function onEnter()
-		tween(btn, {BackgroundColor3 = colorB}, 0.15)
-	end
-	local function onLeave()
-		tween(btn, {BackgroundColor3 = colorA}, 0.2)
-	end
+	local function onEnter() tween(btn, {BackgroundColor3 = colorB}, 0.15) end
+	local function onLeave() tween(btn, {BackgroundColor3 = colorA}, 0.2)  end
 	local function onPress()
 		tween(btn, {BackgroundColor3 = Color3.fromRGB(
 			math.clamp(colorB.R * 255 + 30, 0, 255)/255,
@@ -140,220 +220,266 @@ local function makeButton(name, text, order, colorA, colorB)
 	btn.MouseLeave:Connect(onLeave)
 	btn.MouseButton1Down:Connect(function() onPress(); ripple(btn) end)
 	btn.MouseButton1Up:Connect(onLeave)
-	-- touch
 	btn.TouchTap:Connect(function() ripple(btn) end)
 
 	return btn, btnStroke
 end
 
+local function makeDivider(order)
+	local f = Instance.new("Frame")
+	f.Size                   = UDim2.new(1, 0, 0, 1)
+	f.BackgroundColor3       = Color3.fromRGB(55, 55, 85)
+	f.BackgroundTransparency = 0.4
+	f.BorderSizePixel        = 0
+	f.LayoutOrder             = order
+	f.Parent                 = panel
+end
+
 --[[ ===================== GRAB BUTTON ===================== ]]
 
 local grabBtn, grabStroke = makeButton(
-	"GrabButton", "⬤  GRAB", 1,
+	"GrabButton", "⬤  GRAB", 10,
 	Color3.fromRGB(30, 50, 80),
 	Color3.fromRGB(60, 110, 180)
 )
 
--- indicator dot label inside button
-local grabIcon = grabBtn:FindFirstChild("TextLabel") -- we'll just update button text
-
 local function setGrabVisual(active)
 	if active then
-		grabBtn.Text = "◉  GRAB  [ON]"
-		tween(grabBtn, {BackgroundColor3 = Color3.fromRGB(20, 80, 160)}, 0.2)
+		grabBtn.Text     = "◉  GRAB  [ON]"
+		tween(grabBtn,   {BackgroundColor3 = Color3.fromRGB(20, 80, 160)}, 0.2)
 		grabStroke.Color = Color3.fromRGB(80, 160, 255)
-		tween(grabStroke, {Transparency = 0}, 0.2)
+		tween(grabStroke,{Transparency = 0}, 0.2)
 	else
-		grabBtn.Text = "⬤  GRAB"
-		tween(grabBtn, {BackgroundColor3 = Color3.fromRGB(30, 50, 80)}, 0.2)
+		grabBtn.Text     = "⬤  GRAB"
+		tween(grabBtn,   {BackgroundColor3 = Color3.fromRGB(30, 50, 80)}, 0.2)
 		grabStroke.Color = Color3.fromRGB(60, 110, 180)
-		tween(grabStroke, {Transparency = 0.5}, 0.2)
+		tween(grabStroke,{Transparency = 0.5}, 0.2)
 	end
 end
 
--- Listen for ProximityPrompt completion on any part in workspace
-local function onPromptTriggered(prompt, triggeringPlayer)
+game:GetService("ProximityPromptService").PromptTriggered:Connect(function(_, triggeringPlayer)
 	if triggeringPlayer ~= player then return end
 	if not grabActive then return end
-
-	-- teleport back to spawn
-	local spawnLocation = workspace:FindFirstChildWhichIsA("SpawnLocation")
-	if spawnLocation then
-		local newCF = spawnLocation.CFrame + Vector3.new(0, 5, 0)
-		if character and humanoidRootPart then
-			humanoidRootPart.CFrame = newCF
-		end
-	else
-		-- fallback: find player spawn via Team or default
-		local spawn = workspace:FindFirstChild("SpawnLocation")
-		if spawn and character and humanoidRootPart then
-			humanoidRootPart.CFrame = spawn.CFrame + Vector3.new(0, 5, 0)
-		end
+	-- Teleport to the SECOND SpawnLocation
+	local spawn2 = getNthSpawn(2)
+	if spawn2 and character and humanoidRootPart then
+		humanoidRootPart.CFrame = spawn2.CFrame + Vector3.new(0, 5, 0)
 	end
-end
-
-game:GetService("ProximityPromptService").PromptTriggered:Connect(onPromptTriggered)
+end)
 
 grabBtn.MouseButton1Click:Connect(function()
 	grabActive = not grabActive
 	setGrabVisual(grabActive)
 end)
 
---[[ ===================== CHECKPOINT BUTTON ===================== ]]
+makeDivider(19)
 
-local cpBtn = makeButton(
-	"CheckpointButton", "⧫  CHECKPOINT", 2,
-	Color3.fromRGB(40, 28, 60),
-	Color3.fromRGB(100, 60, 160)
-)
+--[[ ===================== CHECKPOINT SYSTEM ===================== ]]
 
--- TP / Cancel buttons (hidden by default)
-local tpBtn = makeButton(
-	"TPButton", "→  TP TO CHECKPOINT", 3,
-	Color3.fromRGB(20, 60, 40),
-	Color3.fromRGB(40, 140, 80)
-)
-tpBtn.Visible = false
+local cpAccent = {
+	[1] = {
+		stroke = Color3.fromRGB(120, 80, 255),
+		bar1   = Color3.fromRGB(80,  200, 255),
+		bar2   = Color3.fromRGB(200, 80,  255),
+		icon   = Color3.fromRGB(120, 80,  255),
+		label  = Color3.fromRGB(220, 200, 255),
+	},
+	[2] = {
+		stroke = Color3.fromRGB(255, 130, 30),
+		bar1   = Color3.fromRGB(255, 210, 60),
+		bar2   = Color3.fromRGB(255, 70,  30),
+		icon   = Color3.fromRGB(255, 150, 40),
+		label  = Color3.fromRGB(255, 225, 185),
+	},
+}
 
-local cancelBtn = makeButton(
-	"CancelButton", "✕  CANCEL CHECKPOINT", 4,
-	Color3.fromRGB(70, 20, 20),
-	Color3.fromRGB(160, 40, 40)
-)
-cancelBtn.Visible = false
-
--- ── Billboard GUI factory ────────────────────────────────────
-local function createCheckpointBillboard(part)
-	-- clean up old billboard
+local function createBillboard(part, n)
 	local old = part:FindFirstChild("CheckpointBillboard")
 	if old then old:Destroy() end
 
-	local billboard = Instance.new("BillboardGui")
-	billboard.Name = "CheckpointBillboard"
-	billboard.Size = UDim2.new(0, 120, 0, 44)
-	billboard.StudsOffset = Vector3.new(0, 4, 0)
-	billboard.AlwaysOnTop = false
-	billboard.Adornee = part
-	billboard.Parent = part
+	local col = cpAccent[n]
 
-	-- background pill
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name        = "CheckpointBillboard"
+	billboard.Size        = UDim2.new(0, 120, 0, 44)
+	billboard.StudsOffset = Vector3.new(0, 5, 0)
+	billboard.AlwaysOnTop = false
+	billboard.Adornee     = part
+	billboard.Parent      = part
+
 	local bg = Instance.new("Frame", billboard)
-	bg.Size = UDim2.new(1, 0, 1, 0)
+	bg.Size             = UDim2.new(1, 0, 1, 0)
 	bg.BackgroundColor3 = Color3.fromRGB(10, 10, 20)
-	bg.BorderSizePixel = 0
+	bg.BorderSizePixel  = 0
 	local bgCorner = Instance.new("UICorner", bg)
 	bgCorner.CornerRadius = UDim.new(0, 14)
 	local bgStroke = Instance.new("UIStroke", bg)
-	bgStroke.Color = Color3.fromRGB(120, 80, 255)
+	bgStroke.Color     = col.stroke
 	bgStroke.Thickness = 2
 
-	-- gradient bar at top
 	local bar = Instance.new("Frame", bg)
-	bar.Size = UDim2.new(1, 0, 0, 4)
-	bar.Position = UDim2.new(0, 0, 0, 0)
-	bar.BackgroundColor3 = Color3.fromRGB(120, 80, 255)
+	bar.Size            = UDim2.new(1, 0, 0, 4)
+	bar.BackgroundColor3 = col.stroke
 	bar.BorderSizePixel = 0
 	local barCorner = Instance.new("UICorner", bar)
 	barCorner.CornerRadius = UDim.new(0, 4)
 	local barGrad = Instance.new("UIGradient", bar)
 	barGrad.Color = ColorSequence.new{
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(80, 200, 255)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(200, 80, 255)),
+		ColorSequenceKeypoint.new(0, col.bar1),
+		ColorSequenceKeypoint.new(1, col.bar2),
 	}
-	barGrad.Rotation = 90
 
-	-- ◆ icon
 	local icon = Instance.new("TextLabel", bg)
-	icon.Size = UDim2.new(0, 22, 1, -4)
-	icon.Position = UDim2.new(0, 6, 0, 4)
+	icon.Size               = UDim2.new(0, 22, 1, -4)
+	icon.Position           = UDim2.new(0, 6, 0, 4)
 	icon.BackgroundTransparency = 1
-	icon.Text = "◆"
-	icon.TextColor3 = Color3.fromRGB(120, 80, 255)
-	icon.TextSize = 16
-	icon.Font = Enum.Font.GothamBold
+	icon.Text               = "◆"
+	icon.TextColor3         = col.icon
+	icon.TextSize           = 16
+	icon.Font               = Enum.Font.GothamBold
 
-	-- "POINT 1" label
-	local label = Instance.new("TextLabel", bg)
-	label.Size = UDim2.new(1, -30, 1, -4)
-	label.Position = UDim2.new(0, 28, 0, 4)
-	label.BackgroundTransparency = 1
-	label.Text = "POINT 1"
-	label.TextColor3 = Color3.fromRGB(220, 200, 255)
-	label.TextSize = 15
-	label.Font = Enum.Font.GothamBold
-	label.TextXAlignment = Enum.TextXAlignment.Left
+	local lbl = Instance.new("TextLabel", bg)
+	lbl.Size              = UDim2.new(1, -30, 1, -4)
+	lbl.Position          = UDim2.new(0, 28, 0, 4)
+	lbl.BackgroundTransparency = 1
+	lbl.Text              = "POINT " .. n
+	lbl.TextColor3        = col.label
+	lbl.TextSize          = 15
+	lbl.Font              = Enum.Font.GothamBold
+	lbl.TextXAlignment    = Enum.TextXAlignment.Left
 
-	-- pulse animation on stroke
-	local pulse = true
+	local alive = true
 	task.spawn(function()
-		while pulse and billboard.Parent do
-			tween(bgStroke, {Transparency = 0.7}, 0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-			task.wait(0.8)
-			tween(bgStroke, {Transparency = 0}, 0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-			task.wait(0.8)
+		while alive and billboard.Parent do
+			tween(bgStroke, {Transparency = 0.75}, 0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+			task.wait(0.9)
+			tween(bgStroke, {Transparency = 0},    0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+			task.wait(0.9)
 		end
 	end)
-
-	billboard.Destroying:Connect(function() pulse = false end)
-	return billboard
+	billboard.Destroying:Connect(function() alive = false end)
 end
 
--- ── Checkpoint logic ────────────────────────────────────────
-
-local function clearCheckpoint()
-	if checkpointPart then
-		local bb = checkpointPart:FindFirstChild("CheckpointBillboard")
-		if bb then bb:Destroy() end
-		checkpointPart = nil
-		checkpointCFrame = nil
-	end
-	tpBtn.Visible = false
-	cancelBtn.Visible = false
-end
-
-cpBtn.MouseButton1Click:Connect(function()
+-- Helper: place checkpoint anchor and billboard
+local function setCP(n)
 	if not character or not humanoidRootPart then return end
+	-- destroy old anchor if any
+	if cp[n].part then cp[n].part:Destroy() end
 
-	-- clear previous
-	clearCheckpoint()
-
-	-- create an invisible anchor part at player's position
 	local anchor = Instance.new("Part")
-	anchor.Name = "CheckpointAnchor"
-	anchor.Size = Vector3.new(1, 1, 1)
-	anchor.CFrame = humanoidRootPart.CFrame
-	anchor.Anchored = true
-	anchor.CanCollide = false
+	anchor.Name         = "CPAnchor" .. n
+	anchor.Size         = Vector3.new(1, 1, 1)
+	anchor.CFrame       = humanoidRootPart.CFrame
+	anchor.Anchored     = true
+	anchor.CanCollide   = false
 	anchor.Transparency = 1
-	anchor.Parent = workspace
+	anchor.Parent       = workspace
 
-	checkpointPart = anchor
-	checkpointCFrame = humanoidRootPart.CFrame
+	cp[n].part = anchor
+	cp[n].cf   = humanoidRootPart.CFrame
 
-	createCheckpointBillboard(anchor)
+	createBillboard(anchor, n)
+end
 
-	-- show TP / Cancel
-	tpBtn.Visible = true
-	cancelBtn.Visible = true
-
-	-- flash checkpoint button
-	tween(cpBtn, {BackgroundColor3 = Color3.fromRGB(100, 60, 160)}, 0.1)
-	task.wait(0.15)
-	tween(cpBtn, {BackgroundColor3 = Color3.fromRGB(40, 28, 60)}, 0.3)
-end)
-
-tpBtn.MouseButton1Click:Connect(function()
-	if not checkpointCFrame or not character or not humanoidRootPart then return end
-	humanoidRootPart.CFrame = checkpointCFrame + Vector3.new(0, 3, 0)
-end)
-
-cancelBtn.MouseButton1Click:Connect(function()
-	if checkpointPart then
-		checkpointPart:Destroy()
+local function clearCP(n)
+	if cp[n].part then
+		cp[n].part:Destroy()
+		cp[n].part = nil
+		cp[n].cf   = nil
 	end
-	clearCheckpoint()
+end
+
+local function tpToCP(n)
+	if not cp[n].cf or not character or not humanoidRootPart then return end
+	humanoidRootPart.CFrame = cp[n].cf + Vector3.new(0, 3, 0)
+end
+
+local function flashBtn(btn, onCol, offCol)
+	tween(btn, {BackgroundColor3 = onCol},  0.08)
+	task.wait(0.12)
+	tween(btn, {BackgroundColor3 = offCol}, 0.3)
+end
+
+-- ── Checkpoint 1 Buttons ──────────────────────────────────────
+local cp1Btn = makeButton(
+	"CP1Btn", "⧫  CHECKPOINT 1", 20,
+	Color3.fromRGB(35, 22, 60),
+	Color3.fromRGB(100, 55, 170)
+)
+
+local tp1Btn = makeButton(
+	"TP1Btn", "→  TP TO POINT 1", 21,
+	Color3.fromRGB(18, 55, 35),
+	Color3.fromRGB(35, 130, 70),
+	12
+)
+tp1Btn.Visible = false
+
+local cancel1Btn = makeButton(
+	"Cancel1Btn", "✕  CANCEL POINT 1", 22,
+	Color3.fromRGB(60, 16, 16),
+	Color3.fromRGB(150, 30, 30),
+	12
+)
+cancel1Btn.Visible = false
+
+makeDivider(29)
+
+-- ── Checkpoint 2 Buttons ──────────────────────────────────────
+local cp2Btn = makeButton(
+	"CP2Btn", "⧫  CHECKPOINT 2", 30,
+	Color3.fromRGB(58, 28, 8),
+	Color3.fromRGB(170, 88, 18)
+)
+
+local tp2Btn = makeButton(
+	"TP2Btn", "→  TP TO POINT 2", 31,
+	Color3.fromRGB(18, 55, 35),
+	Color3.fromRGB(35, 130, 70),
+	12
+)
+tp2Btn.Visible = false
+
+local cancel2Btn = makeButton(
+	"Cancel2Btn", "✕  CANCEL POINT 2", 32,
+	Color3.fromRGB(60, 16, 16),
+	Color3.fromRGB(150, 30, 30),
+	12
+)
+cancel2Btn.Visible = false
+
+-- ── Wire CP1 ──────────────────────────────────────────────────
+cp1Btn.MouseButton1Click:Connect(function()
+	setCP(1)
+	tp1Btn.Visible     = true
+	cancel1Btn.Visible = true
+	flashBtn(cp1Btn, Color3.fromRGB(100, 55, 170), Color3.fromRGB(35, 22, 60))
 end)
 
--- ── Slide-in entrance animation ──────────────────────────────
-panel.Position = UDim2.new(1, 20, 1, -20)  -- off-screen right
-tween(panel, {Position = UDim2.new(1, -220, 1, -20)}, 0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+tp1Btn.MouseButton1Click:Connect(function() tpToCP(1) end)
+
+cancel1Btn.MouseButton1Click:Connect(function()
+	clearCP(1)
+	tp1Btn.Visible     = false
+	cancel1Btn.Visible = false
+end)
+
+-- ── Wire CP2 ──────────────────────────────────────────────────
+cp2Btn.MouseButton1Click:Connect(function()
+	setCP(2)
+	tp2Btn.Visible     = true
+	cancel2Btn.Visible = true
+	flashBtn(cp2Btn, Color3.fromRGB(170, 88, 18), Color3.fromRGB(58, 28, 8))
+end)
+
+tp2Btn.MouseButton1Click:Connect(function() tpToCP(2) end)
+
+cancel2Btn.MouseButton1Click:Connect(function()
+	clearCP(2)
+	tp2Btn.Visible     = false
+	cancel2Btn.Visible = false
+end)
+
+--[[ ===================== ENTRANCE ANIMATION ===================== ]]
+panel.Position = UDim2.new(1, 20, 1, -20)
+tween(panel, {Position = UDim2.new(1, -230, 1, -20)}, 0.55, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
